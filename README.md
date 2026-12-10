@@ -152,14 +152,14 @@ Chromium 156 on the same machine, in a worker, is a little faster: 1.75 s and 1.
 
 ### Encoder
 
-Three encoders were looked at, single-threaded because threads in wasm need cross-origin isolation:
+Three encoders were considered, single-threaded because threads in wasm need cross-origin isolation. (libavif, the fourth name that comes up, is a container library around one of these, and this library writes its own MP4.)
 
 | | 4.4 MP encode | Module, brotli | Notes |
 |---|---:|---:|---|
 | **rav1e 0.8.1**, as used here | 1.76 s | 340 KB (whole library) | Pure Rust, builds with the rest of the crate. |
 | rav1e at its own fastest preset | 3.8 s | same | Before the changes below. |
 | libaom 3.15.3, built for this | 0.31 s | about 720 KB more | C, needs Emscripten; about 15% smaller output at equal quality. See `experiments/libaom`. |
-| SVT-AV1 | not built | | Needs threads even for one frame. |
+| SVT-AV1 | not built | | Its encoding pipeline is built on threads; not attempted. |
 
 rav1e has no SIMD code for wasm, and at its fastest preset most of the time went to things that buy nothing at this quality: its default "psychovisual" tuning measures distortion on reconstructed pixels, so every candidate costs an inverse transform (about 30% of the run), and its CDEF filter cost another quarter. Speed 10 in this library turns both off, along with fine directional prediction, and uses 16×16 blocks rather than 32×32. At the same quantizer that is 2.6 times faster and 17% smaller at the same PSNR (`src/encode.rs` has the table). Speeds 0 to 9 are rav1e's presets unchanged.
 
