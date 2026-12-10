@@ -1,6 +1,6 @@
 {
   "name": "wasm-firefox-hdr",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Turns an HDR photo (a JPEG with a gain map, or an HDR AVIF) into a one-frame HDR video that Firefox can show in a <video>. Rust compiled to WebAssembly.",
