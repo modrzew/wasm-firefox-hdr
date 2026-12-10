@@ -509,3 +509,47 @@ fn files_without_a_usable_gain_map_are_refused_with_a_reason() {
         ErrorKind::Unsupported
     );
 }
+
+/// Damaged input must come back as an error, never a panic: in the wasm build a panic is a
+/// trap that takes the worker down. Each fixture is cut short at many places and has bytes
+/// overwritten at pseudo-random positions (a fixed sequence, so failures can be reproduced).
+#[test]
+fn damaged_files_never_panic() {
+    let options = Options::default();
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut converted = 0;
+    let mut refused = 0;
+    for fixture in [XMP_FIXTURE, ISO_FIXTURE] {
+        for cut in (0..fixture.len()).step_by(7) {
+            match wasm_firefox_hdr::convert::convert(&fixture[..cut], &options) {
+                Ok(_) => converted += 1,
+                Err(_) => refused += 1,
+            }
+        }
+        for _ in 0..400 {
+            let mut file = fixture.to_vec();
+            for _ in 0..1 + next() % 4 {
+                let at = (next() % file.len() as u64) as usize;
+                file[at] = next() as u8;
+            }
+            match wasm_firefox_hdr::convert::convert(&file, &options) {
+                Ok(output) => {
+                    assert_eq!(&output.mp4[4..8], b"ftyp");
+                    converted += 1;
+                }
+                Err(_) => refused += 1,
+            }
+        }
+    }
+    // Most single-byte changes land in pixel data and still convert; every truncation fails.
+    assert!(
+        converted > 100 && refused > 100,
+        "{converted} converted, {refused} refused"
+    );
+}

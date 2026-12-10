@@ -474,3 +474,179 @@ pub fn render(input: &RenderInput<'_>, options: &RenderOptions) -> Result<Render
         mean_nits: (sum_of_max / (width * height) as f64 * 10_000.0) as f32,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::{BT2020, SRGB, mat_vec, pq_inverse_eotf, rgb_to_rgb};
+
+    fn metadata(max: [f64; 3]) -> GainMapMetadata {
+        GainMapMetadata {
+            gain_map_min: [0.0; 3],
+            gain_map_max: max,
+            gamma: [1.0; 3],
+            base_offset: [0.0; 3],
+            alternate_offset: [0.0; 3],
+            base_hdr_headroom: 0.0,
+            alternate_hdr_headroom: 2.0,
+            use_base_colour_space: true,
+        }
+    }
+
+    fn flat(width: usize, height: usize, colour: &[u8]) -> Pixels {
+        Pixels {
+            width,
+            height,
+            channels: colour.len(),
+            data: colour.repeat(width * height),
+        }
+    }
+
+    fn options(width: usize, height: usize, resized: bool) -> RenderOptions {
+        RenderOptions {
+            geometry: Geometry {
+                width,
+                height,
+                resized,
+            },
+            sdr_white_nits: 203.0,
+            weight: 1.0,
+            base_transfer: BaseTransfer::Profile,
+        }
+    }
+
+    /// Expected Y', Cb, Cr code values for linear BT.2020 RGB relative to SDR white at 203.
+    fn expected(rgb: [f64; 3]) -> [f64; 3] {
+        let pq: Vec<f64> = rgb
+            .iter()
+            .map(|v| pq_inverse_eotf(v.max(0.0) * 203.0 / 10_000.0))
+            .collect();
+        let y = 0.2627 * pq[0] + 0.6780 * pq[1] + 0.0593 * pq[2];
+        [
+            64.0 + 876.0 * y,
+            512.0 + 896.0 * (pq[2] - y) / 1.8814,
+            512.0 + 896.0 * (pq[0] - y) / 1.4746,
+        ]
+    }
+
+    fn assert_frame_is(rendered: &Rendered, want: [f64; 3]) {
+        let planes = &rendered.planes;
+        for (name, plane, value) in [
+            ("Y", &planes.y, want[0]),
+            ("Cb", &planes.u, want[1]),
+            ("Cr", &planes.v, want[2]),
+        ] {
+            assert!(
+                plane.iter().all(|&v| (f64::from(v) - value).abs() <= 0.75),
+                "{name}: {} vs {value:.2}",
+                plane[0]
+            );
+        }
+    }
+
+    #[test]
+    fn gain_is_applied_in_the_alternate_colour_space_when_asked() {
+        // An sRGB red with a per-channel gain: which space the gain is applied in matters,
+        // because red in sRGB has green and blue components in BT.2020.
+        let base = flat(16, 16, &[200, 30, 30]);
+        let gain_map = flat(16, 16, &[255, 0, 128]);
+        let meta = metadata([2.0, 2.0, 2.0]);
+        let space = ColourSpace::srgb();
+        let to_2020 = rgb_to_rgb(&SRGB, &BT2020);
+        let linear = [200.0f64, 30.0, 30.0].map(|v| crate::color::srgb_eotf(v / 255.0));
+        let gains = [4.0, 1.0, (2.0f64 * 128.0 / 255.0).exp2()];
+
+        // In the base space: gain first, then to BT.2020.
+        let in_base = render(
+            &RenderInput {
+                base: &base,
+                gain_map: &gain_map,
+                metadata: &meta,
+                base_space: &space,
+                alternate_to_bt2020: None,
+            },
+            &options(16, 16, false),
+        )
+        .unwrap();
+        let boosted = [
+            linear[0] * gains[0],
+            linear[1] * gains[1],
+            linear[2] * gains[2],
+        ];
+        assert_frame_is(&in_base, expected(mat_vec(&to_2020, boosted)));
+
+        // In an alternate space that is BT.2020 itself: to BT.2020 first, then gain.
+        let identity = crate::color::IDENTITY;
+        let in_alternate = render(
+            &RenderInput {
+                base: &base,
+                gain_map: &gain_map,
+                metadata: &meta,
+                base_space: &space,
+                alternate_to_bt2020: Some(identity),
+            },
+            &options(16, 16, false),
+        )
+        .unwrap();
+        let converted = mat_vec(&to_2020, linear);
+        let boosted = [
+            converted[0] * gains[0],
+            converted[1] * gains[1],
+            converted[2] * gains[2],
+        ];
+        assert_frame_is(&in_alternate, expected(boosted));
+        assert_ne!(in_base.planes.y[0], in_alternate.planes.y[0]);
+    }
+
+    #[test]
+    fn a_one_pixel_gain_map_and_a_grey_base_work() {
+        let base = flat(20, 18, &[128]);
+        let gain_map = flat(1, 1, &[255]);
+        let meta = metadata([1.0; 3]);
+        let space = ColourSpace::srgb();
+        let rendered = render(
+            &RenderInput {
+                base: &base,
+                gain_map: &gain_map,
+                metadata: &meta,
+                base_space: &space,
+                alternate_to_bt2020: None,
+            },
+            &options(20, 18, false),
+        )
+        .unwrap();
+        let value = crate::color::srgb_eotf(128.0 / 255.0) * 2.0;
+        assert_frame_is(&rendered, expected([value; 3]));
+        assert!((f64::from(rendered.max_nits) - value * 203.0).abs() < 0.5);
+        assert!((f64::from(rendered.mean_nits) - value * 203.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn output_size_planning() {
+        let plan = |w, h, edge, pixels| {
+            plan_size(w, h, edge, pixels).map(|g| (g.width, g.height, g.resized))
+        };
+        assert_eq!(plan(2560, 1706, 3840, 0).unwrap(), (2560, 1706, false));
+        // Odd sizes lose a row or column.
+        assert_eq!(plan(2561, 1707, 3840, 0).unwrap(), (2560, 1706, false));
+        // Scaled to the long edge, portrait or landscape, to even sizes.
+        assert_eq!(plan(6000, 4000, 2560, 0).unwrap(), (2560, 1706, true));
+        assert_eq!(plan(4000, 6000, 2560, 0).unwrap(), (1706, 2560, true));
+        // The pixel budget is the tighter limit here.
+        let (w, h, resized) = plan(8160, 6144, 3840, 8_912_896).unwrap();
+        assert!(resized && w * h <= 8_912_896 && w % 2 == 0 && h % 2 == 0 && w <= 3840);
+        assert_eq!((w, h), (3440, 2590));
+        // Never scaled up.
+        assert_eq!(plan(800, 600, 3840, 8_912_896).unwrap(), (800, 600, false));
+        // Too large with the limits off, too small with them tight.
+        assert_eq!(
+            plan(9000, 100, 0, 0).unwrap_err().kind,
+            crate::error::ErrorKind::TooLarge
+        );
+        assert_eq!(plan(8190, 100, 0, 0).unwrap(), (8190, 100, false));
+        assert_eq!(
+            plan(100, 100, 10, 0).unwrap_err().kind,
+            crate::error::ErrorKind::Unsupported
+        );
+    }
+}

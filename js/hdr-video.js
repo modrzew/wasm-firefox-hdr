@@ -52,17 +52,27 @@ export function createConverter({ workerUrl = new URL("./worker.js", import.meta
 	};
 
 	const request = async (type, input, options) => {
-		// Blobs are read here; buffers are copied to the worker, so the caller's data stays usable.
-		const buffer = input instanceof Blob ? await input.arrayBuffer() : input;
-		if (!(buffer instanceof ArrayBuffer || ArrayBuffer.isView(buffer))) {
+		// The worker gets its own copy of the bytes, so the caller's data stays usable. A Blob is
+		// read here; a view is copied tightly (posting a view would clone its whole buffer, and a
+		// view that is not of bytes would arrive as the wrong numbers); a buffer is cloned.
+		let buffer;
+		let transfer = [];
+		if (input instanceof Blob) {
+			buffer = await input.arrayBuffer();
+			transfer = [buffer];
+		} else if (ArrayBuffer.isView(input)) {
+			buffer = new Uint8Array(input.buffer, input.byteOffset, input.byteLength).slice().buffer;
+			transfer = [buffer];
+		} else if (input instanceof ArrayBuffer) {
+			buffer = input;
+		} else {
 			throw Object.assign(new TypeError("input must be an ArrayBuffer, a typed array or a Blob"), { code: "invalid-option" });
 		}
 		if (!worker) start();
 		const id = nextId++;
 		return new Promise((resolve, reject) => {
 			pending.set(id, { resolve, reject });
-			const message = { id, type, input: buffer, options, wasmUrl: wasmUrl ? String(wasmUrl) : undefined };
-			worker.postMessage(message, input instanceof Blob ? [buffer] : []);
+			worker.postMessage({ id, type, input: buffer, options, wasmUrl: wasmUrl ? String(wasmUrl) : undefined }, transfer);
 		});
 	};
 
