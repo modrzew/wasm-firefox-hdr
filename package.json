@@ -1,8 +1,31 @@
 {
-  "name": "wasm-firefox-hdr-dev",
+  "name": "wasm-firefox-hdr",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
-  "description": "Development tooling only (fixtures and browser checks). The library itself is built by wasm-pack into pkg/.",
+  "description": "Turns an HDR photo (a JPEG with a gain map, or an HDR AVIF) into a one-frame HDR video that Firefox can show in a <video>. Rust compiled to WebAssembly.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/modrzew/wasm-firefox-hdr.git"
+  },
+  "main": "./js/hdr-video.js",
+  "types": "./js/hdr-video.d.ts",
+  "exports": {
+    ".": {
+      "types": "./js/hdr-video.d.ts",
+      "default": "./js/hdr-video.js"
+    },
+    "./worker": "./js/worker.js",
+    "./wasm": "./pkg/wasm_firefox_hdr_bg.wasm",
+    "./pkg": {
+      "types": "./pkg/wasm_firefox_hdr.d.ts",
+      "default": "./pkg/wasm_firefox_hdr.js"
+    }
+  },
+  "files": [
+    "js",
+    "pkg"
+  ],
   "devDependencies": {
     "playwright": "1.55.1",
     "sharp": "0.35.6"

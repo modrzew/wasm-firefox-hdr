@@ -28,10 +28,28 @@ Open the address it prints in Firefox on a machine with an HDR display, pick a g
 
 ## Use from a page
 
-Copy `js/` and `pkg/` (after building) to your site, keeping them side by side. Each [GitHub release](https://github.com/modrzew/wasm-firefox-hdr/releases) has both, built, in `wasm-firefox-hdr-vX.Y.Z.tar.gz`.
+The library is **not on the npm registry**. Each [GitHub release](https://github.com/modrzew/wasm-firefox-hdr/releases) has a package, `wasm-firefox-hdr-X.Y.Z.tgz` (no `v` in the file name), which a package manager installs straight from its URL:
+
+```sh
+bun add https://github.com/modrzew/wasm-firefox-hdr/releases/download/vX.Y.Z/wasm-firefox-hdr-X.Y.Z.tgz
+# npm install, pnpm add and yarn add take the same URL
+```
+
+Put the version from the releases page in place of `X.Y.Z`. The lock file records the tarball's checksum, and a new version is a new URL. The package has four import paths:
+
+| Import | What it is |
+|---|---|
+| `wasm-firefox-hdr` | The API below (`createConverter`, `canShowHdrVideo`, `suggestedOptions`), with types. |
+| `wasm-firefox-hdr/worker` | `js/worker.js`, the module worker that `createConverter` starts. |
+| `wasm-firefox-hdr/wasm` | The `.wasm` file. |
+| `wasm-firefox-hdr/pkg` | The wasm-bindgen module itself, to call without the worker (see below), with types. |
+
+`createConverter()` starts the worker from `new URL("./worker.js", import.meta.url)`, and the wasm-bindgen module fetches the `.wasm` the same way, so where the files are served as they are in the package, nothing needs configuring. A build tool that does not follow such URLs needs the worker and the `.wasm` reachable by URL: resolve them with the second and third import paths (or copy them out of `node_modules`) and pass them as `createConverter({ workerUrl, wasmUrl })`. `worker.js` imports `../pkg/wasm_firefox_hdr.js`, so keep `js/` and `pkg/` side by side, or bundle the worker.
+
+Without a package manager, download the `.tgz` from the release, unpack it (`tar -xzf`; the files are under `package/`) and copy `js/` and `pkg/` to your site, keeping them side by side. Building from a checkout gives the same two folders.
 
 ```js
-import { canShowHdrVideo, createConverter, suggestedOptions } from "./js/hdr-video.js";
+import { canShowHdrVideo, createConverter, suggestedOptions } from "wasm-firefox-hdr";   // or "./js/hdr-video.js" from a copy
 
 if (canShowHdrVideo()) {                         // (video-dynamic-range: high)
 	const converter = createConverter();         // nothing is loaded yet
@@ -60,7 +78,7 @@ The worker starts, and the wasm module (340 KB with brotli, 433 KB with gzip) is
 Without the worker, the wasm-bindgen module can be called directly; it blocks the thread it runs on:
 
 ```js
-import init, { convert } from "./pkg/wasm_firefox_hdr.js";
+import init, { convert } from "wasm-firefox-hdr/pkg";   // or "./pkg/wasm_firefox_hdr.js" from a copy
 await init();
 const result = convert(new Uint8Array(jpeg), { sdrWhiteNits: 203 });
 const mp4 = result.mp4;                // Uint8Array
@@ -189,6 +207,7 @@ cargo test                                          # Rust tests, native
 cargo fmt --check && cargo clippy --all-targets
 wasm-pack build --target web                        # builds pkg/
 node scripts/smoke.mjs                              # loads pkg/ in Node and converts the fixture
+node scripts/pack.mjs                               # npm pack into target/npm/ and check the tarball (what a release attaches)
 npm install                                         # Playwright and sharp, for the two below
 node scripts/browser-check.mjs                      # headless Firefox and Chromium
 node scripts/make-fixtures.mjs                      # regenerates tests/fixtures (only to change them)

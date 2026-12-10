@@ -12,6 +12,7 @@ wasm-pack build --target web                        # build into pkg/
 cargo test                                          # Rust tests (native host target)
 cargo fmt --check && cargo clippy --all-targets     # formatting and lints
 node scripts/smoke.mjs                              # load pkg/ in Node and convert the fixture (bun works too)
+node scripts/pack.mjs                               # npm pack into target/npm/ and check the tarball (needs pkg/ built)
 npm install                                         # one-time: Playwright and sharp for the scripts below
 node scripts/browser-check.mjs                      # headless Firefox + Chromium: convert, play, decode back
 node scripts/bench.mjs photo.jpg                    # stage times and peak memory in Node
@@ -26,6 +27,7 @@ The Rust toolchain (1.100.1, the wasm target, rustfmt and clippy) comes from `ru
 ```
 Cargo.toml             crate manifest: cdylib (the .wasm) + rlib (native tests, examples); wasm-bindgen pinned exactly
 Cargo.lock             committed; pins the full dependency tree
+package.json           the npm package (name, version, exports, files: js and pkg) that `npm pack` packs, and the devDependencies of scripts/
 src/lib.rs             the only file that touches wasm-bindgen: convert, detect, version; option parsing; JS errors
 src/convert.rs         options, the report (Info), and the stages tied together: prepare -> encode -> wrap
 src/jpeg.rs            JPEG marker walk (EXIF orientation, ICC, XMP, ISO 21496-1, MPF), decoding via zune-jpeg, orientation
@@ -45,10 +47,10 @@ js/hdr-video.js        the JavaScript API: createConverter (worker-backed), canS
 js/worker.js           module worker that loads pkg/ and runs conversions
 js/hdr-video.d.ts      hand-written types for the JavaScript API
 demo/                  plain demo page: pick a file, convert, <video> beside <img>, timings
-scripts/               smoke.mjs, browser-check.mjs, bench.mjs, serve.mjs, make-fixtures.mjs, fetch-samples.sh
+scripts/               smoke.mjs, pack.mjs, browser-check.mjs, bench.mjs, serve.mjs, make-fixtures.mjs, fetch-samples.sh
 experiments/libaom/    not part of the build: recipe and measurements for libaom as an alternative encoder
-.github/workflows/     ci.yml: fmt, clippy (native and wasm32), cargo test, wasm build + smoke test on every push to main;
-                       release.yml: run by hand: bump patch/minor/major, tag vX.Y.Z, GitHub release with the wasm and a js/+pkg/ archive
+.github/workflows/     ci.yml: fmt, clippy (native and wasm32), cargo test, wasm build + smoke test + pack check on every push to main;
+                       release.yml: run by hand: bump patch/minor/major, tag vX.Y.Z, GitHub release with wasm-firefox-hdr-X.Y.Z.tgz and the bare wasm
 pkg/, target/, node_modules/, samples/    generated or downloaded (gitignored)
 ```
 
@@ -60,6 +62,9 @@ pkg/, target/, node_modules/, samples/    generated or downloaded (gitignored)
 - Every failure a caller can cause is an `Error` with an `ErrorKind`; a new kind needs its code added to `src/error.rs`, `js/hdr-video.d.ts` and the README table.
 - A new or renamed option goes in `convert::Options`, `read_options` in `src/lib.rs`, `js/hdr-video.d.ts`, the README table and the demo page.
 - Nobody working here can see HDR. Do not describe how output looks on an HDR display; say what was measured and what needs the owner's eyes.
+- The release asset is an npm package, `wasm-firefox-hdr-X.Y.Z.tgz` (no `v`), made by `scripts/pack.mjs` (`npm pack` from the root `package.json`, with `js/` and `pkg/` side by side) and installed straight from its release URL, e.g. `bun add https://github.com/modrzew/wasm-firefox-hdr/releases/download/vX.Y.Z/wasm-firefox-hdr-X.Y.Z.tgz`. It is **not on the npm registry**: `"private": true` stays in `package.json` so nothing is published by accident. Its import paths are `wasm-firefox-hdr` (the API, typed), `/worker`, `/wasm` and `/pkg` (the wasm-bindgen module, typed). The README's "Use from a page" describes them.
+- The version is the same in `Cargo.toml`, `Cargo.lock`, `package.json` and `package-lock.json` (twice). `release.yml` bumps all of them in one commit; do not edit them by hand, and `scripts/pack.mjs` fails if they differ.
+- A renamed or added file in `js/` or `pkg/` that the package must expose goes in `package.json` `exports`; `scripts/pack.mjs` fails if an export points at a file the tarball lacks. Do not add `"sideEffects": false`: `js/worker.js` is imported only for its side effects, and a bundler would drop it. The licence field is the owner's decision: do not add one.
 - Sample photos are other people's: download them with `scripts/fetch-samples.sh` into `samples/`, never commit them. Tests use only the generated fixtures.
 - To upgrade wasm-pack, change its version in AGENTS.md, README.md and both workflows, along with the tarball checksum there.
 - To upgrade wasm-bindgen, change the exact `=` versions of `wasm-bindgen` and `js-sys` in `Cargo.toml` together; wasm-pack fetches the matching CLI itself.

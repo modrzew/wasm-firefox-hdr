@@ -1,8 +1,13 @@
 name: Release
 
-# Bumps the version in Cargo.toml (and Cargo.lock) in a new commit on top of the chosen commit,
-# builds and smoke-tests the wasm package from it, then pushes the commit and a vX.Y.Z tag and
-# creates a GitHub release with the build attached. Nothing is pushed if the build fails.
+# Bumps the version in Cargo.toml and package.json (and their lock files) in a new commit on top of
+# the chosen commit, builds and smoke-tests the wasm package from it, packs it with `npm pack`, then
+# pushes the commit and a vX.Y.Z tag and creates a GitHub release with the package attached. Nothing
+# is pushed if the build fails.
+#
+# The package, wasm-firefox-hdr-X.Y.Z.tgz, is installed straight from its release URL (the name has
+# no "v"; it is not on the npm registry). scripts/pack.mjs makes it and checks what is in it. A
+# commit from before that script and the root package.json existed cannot be released this way.
 #
 # The release commit goes onto main only when the chosen commit is the head of main. For any
 # other commit it is reachable only through the tag. The next version is the higher of the
@@ -67,6 +72,10 @@ jobs:
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - name: Bump the version, commit and tag
         id: version
         env:
@@ -98,11 +107,14 @@ jobs:
           sed -i -E "0,/^version = \"[^\"]*\"/s//version = \"$version\"/" Cargo.toml
           cargo update --workspace
           test "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$version"
+          # The npm package has the same version, in package.json and package-lock.json (twice).
+          npm version "$version" --no-git-tag-version --ignore-scripts
+          node scripts/pack.mjs --versions
           git diff --stat
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --quiet -m "Release $tag" Cargo.toml Cargo.lock
+          git commit --quiet -m "Release $tag" Cargo.toml Cargo.lock package.json package-lock.json
           git tag -a "$tag" -m "$tag"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -118,26 +130,23 @@ jobs:
       - name: Build the wasm package
         run: wasm-pack build --target web -- --locked
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
       - name: Smoke test the wasm package
         run: node scripts/smoke.mjs
 
       - name: Package the release files
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
         run: |
+          # Both the root package.json and the one wasm-pack wrote into pkg/ must have the new version.
+          test "$(jq -r .version package.json)" = "$VERSION"
           test "$(jq -r .version pkg/package.json)" = "$VERSION"
-          mkdir "$RUNNER_TEMP/assets"
-          # js/ and pkg/ side by side, as the README says to copy them. pkg/.gitignore ("*") is
-          # left out so the files are not ignored if someone commits them to their site.
-          tar -czf "$RUNNER_TEMP/assets/wasm-firefox-hdr-$TAG.tar.gz" --exclude=.gitignore \
-            --owner=0 --group=0 --transform "s,^,wasm-firefox-hdr-$TAG/," js pkg
+          # npm pack, from the root package.json, with js/ and pkg/ side by side. The script removes
+          # wasm-pack's pkg/.gitignore ("*", which can make npm leave pkg/ out), pkg/package.json and
+          # pkg/README.md (the root ones replace them), and fails if the tarball lacks a file that
+          # package.json's exports point at, or a version disagrees.
+          tarball=$(node scripts/pack.mjs "$RUNNER_TEMP/assets")
+          test "$(basename "$tarball")" = "wasm-firefox-hdr-$VERSION.tgz"
           cp pkg/wasm_firefox_hdr_bg.wasm "$RUNNER_TEMP/assets/"
-          tar -tzvf "$RUNNER_TEMP/assets/wasm-firefox-hdr-$TAG.tar.gz"
 
       - name: Push the release commit and tag
         env:

@@ -55,3 +55,7 @@ jobs:
           node-version: 24
       - name: Smoke test the wasm package
         run: node scripts/smoke.mjs
+      # What a release attaches: fails if the tarball lacks a file that package.json's exports
+      # point at, or if the version differs between Cargo.toml and package.json.
+      - name: Pack the npm package and check it
+        run: node scripts/pack.mjs
