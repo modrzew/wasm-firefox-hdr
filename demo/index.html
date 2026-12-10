@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wasm-firefox-hdr demo</title>
+<link rel="icon" href="data:,">
+<style>
+	:root { color-scheme: light dark; font: 15px/1.45 system-ui, sans-serif; }
+	body { margin: 0 auto; padding: 1rem; max-width: 1500px; }
+	h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
+	h2 { font-size: 1rem; margin: 1.25rem 0 .4rem; }
+	p { margin: .4rem 0; }
+	fieldset { border: 1px solid #8886; border-radius: 6px; margin: .75rem 0; padding: .5rem .75rem; }
+	legend { font-weight: 600; padding: 0 .3rem; }
+	label { display: inline-block; margin: .2rem 1rem .2rem 0; white-space: nowrap; }
+	input[type=number] { width: 5.5rem; }
+	button { font: inherit; padding: .25rem .7rem; margin: .15rem .3rem .15rem 0; }
+	button.primary { font-weight: 600; }
+	table { border-collapse: collapse; }
+	td, th { padding: .12rem .8rem .12rem 0; text-align: left; vertical-align: top; }
+	td.number { text-align: right; font-variant-numeric: tabular-nums; }
+	code, pre { font: 13px/1.4 ui-monospace, monospace; }
+	pre { margin: .3rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+	.status { font-weight: 600; }
+	.error { color: #c22; }
+	.yes { color: #186; font-weight: 600; }
+	.no { color: #c22; font-weight: 600; }
+	.hint { opacity: .75; font-size: .9em; }
+	/* The pictures. Nothing here may put an effect on the video: no opacity, filter, transform,
+	   border-radius or blend mode, or Firefox takes the video off its HDR path. */
+	#stage { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: .5rem; }
+	#stage.stacked { grid-template-columns: 1fr; }
+	#stage figure { margin: 0; min-width: 0; }
+	#stage figcaption { font-weight: 600; margin-bottom: .25rem; }
+	#stage img, #stage video { display: block; width: 100%; height: auto; }
+	#stage.stacked .slot { display: none; }
+	#stage.stacked .slot.shown { display: block; }
+	body.white { background: #fff; color: #000; }
+	body.black { background: #000; color: #ccc; }
+</style>
+</head>
+<body>
+<h1>wasm-firefox-hdr demo</h1>
+<p>Pick a JPEG with an HDR gain map. It is converted in this browser, in a worker, to a one-frame HDR video, shown beside the original image.</p>
+
+<fieldset>
+	<legend>This browser</legend>
+	<table id="environment"></table>
+</fieldset>
+
+<fieldset>
+	<legend>Photo</legend>
+	<input type="file" id="file" accept="image/jpeg,.jpg,.jpeg">
+	<button id="fixture-xmp" type="button">Test patches (sRGB)</button>
+	<button id="fixture-iso" type="button">Test patches (Display P3, rotated)</button>
+	<span id="samples"></span>
+	<span class="hint">or drop a file anywhere on the page</span>
+</fieldset>
+
+<fieldset>
+	<legend>Conversion options</legend>
+	<div>
+		<button id="preset-default" type="button">Preset: defaults (203 cd/m², profile curve)</button>
+		<button id="preset-mac" type="button">Preset: macOS (100 cd/m², gamma 2.2)</button>
+		<button id="preset-suggested" type="button">Preset: suggested for this browser</button>
+	</div>
+	<label>SDR white, cd/m² <input type="number" id="sdrWhiteNits" value="203" min="10" max="1000" step="1"></label>
+	<label>Base curve <select id="baseTransfer"><option value="profile">profile (sRGB curve)</option><option value="gamma2.2">gamma 2.2</option></select></label>
+	<label>Max headroom, stops <input type="number" id="maxHeadroom" min="0" step="0.1" placeholder="full"></label>
+	<label>Max long edge, px <input type="number" id="maxLongEdge" value="3840" min="0" step="1"></label>
+	<label>Quantizer <input type="number" id="quantizer" value="60" min="1" max="255" step="1"></label>
+	<label>Speed <input type="number" id="speed" value="10" min="0" max="10" step="1"></label>
+	<label><input type="checkbox" id="stillPicture"> still-picture flags</label>
+	<label><input type="checkbox" id="contentLightLevel"> write clli box</label>
+	<label>Frame lasts, ms <input type="number" id="durationMs" value="1000" min="1" step="1"></label>
+	<div>
+		<button id="convert" type="button" class="primary" disabled>Convert</button>
+		<span id="status" class="status"></span>
+	</div>
+</fieldset>
+
+<fieldset>
+	<legend>Presentation</legend>
+	<label><input type="checkbox" id="autoplay" checked> autoplay and loop (off: the video stays paused on its frame)</label>
+	<label><input type="checkbox" id="stacked"> stack in one place</label>
+	<button id="flip" type="button" disabled>Flip image / video (F)</button>
+	<label>Page <select id="backdrop"><option value="">system</option><option value="white">white</option><option value="black">black</option></select></label>
+</fieldset>
+
+<div id="stage">
+	<figure class="slot shown" id="image-slot"><figcaption>Original JPEG in an &lt;img&gt;</figcaption><img id="image" alt=""></figure>
+	<figure class="slot" id="video-slot"><figcaption>Converted, in a &lt;video&gt; <a id="download" hidden>download MP4</a></figcaption><div id="video-holder"></div></figure>
+</div>
+
+<h2>Result</h2>
+<table id="result"></table>
+<pre id="info"></pre>
+<h2>Video element events</h2>
+<pre id="events"></pre>
+
+<h2>What to check on an HDR display</h2>
+<ul>
+	<li>"This browser" above should say HDR video: yes. If it says no, the display or OS is not in HDR mode and nothing below means anything.</li>
+	<li>Highlights in the video should be visibly brighter than the page's white, and brighter than the same areas of the image on the left (which Firefox shows in SDR).</li>
+	<li>Everything that is not a highlight should look the same in both: same brightness for mid-tones and white objects, same shadow depth, same colours. Use "stack in one place" and flip with F to compare. If the video is brighter or darker overall, change SDR white; if only the shadows differ, change the base curve. The two presets are the two combinations there is evidence for.</li>
+	<li>The video must not look washed out (grey, low contrast). That is what an HDR video shown without HDR looks like.</li>
+	<li>Try with autoplay off: does a paused single frame stay HDR?</li>
+	<li>Try both page backgrounds, and scroll the page: the video should not flicker or change brightness.</li>
+</ul>
+
+<script type="module" src="./demo.js"></script>
+</body>
+</html>
