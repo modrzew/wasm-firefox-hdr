@@ -189,6 +189,22 @@ fn colour_space_of(
     }
 }
 
+/// Decides the rendition: its headroom in stops and the weight the gain map is applied at.
+///
+/// A gain map describes a range of renditions between the base image and the full HDR image,
+/// and a viewer picks one to suit the display. A video is a single rendition, so it is chosen
+/// here: the full HDR image, unless `max_headroom` asks for less, and never more than PQ can
+/// carry above the chosen SDR white (10 000 cd/m²).
+pub fn rendition(metadata: &GainMapMetadata, options: &Options) -> (f64, f64) {
+    let pq_ceiling = f64::from(10_000.0 / options.sdr_white_nits).log2();
+    let mut headroom = metadata.alternate_hdr_headroom.min(pq_ceiling);
+    if let Some(cap) = options.max_headroom {
+        headroom = headroom.min(f64::from(cap));
+    }
+    let headroom = headroom.max(metadata.base_hdr_headroom);
+    (headroom, metadata.weight(headroom))
+}
+
 /// Reads a gain-map JPEG and renders the HDR frame.
 pub fn prepare(file: &[u8], options: &Options) -> Result<Prepared> {
     options.validate()?;
@@ -226,6 +242,15 @@ pub fn prepare(file: &[u8], options: &Options) -> Result<Prepared> {
         }
     }
 
+    // Many JPEG decoders, including the one used here, quietly fill in missing data. A file that
+    // stops in the middle of the gain map would give a plausible but wrong picture, so refuse it.
+    if !located.gain_map.complete {
+        return Err(err!(
+            InvalidJpeg,
+            "the gain map image is cut short: the file is incomplete"
+        ));
+    }
+
     let orientation = located.primary.orientation.unwrap_or(1);
     let base = jpeg::decode(located.primary.bytes(file), "base image")?.oriented(orientation);
     let gain_map = jpeg::decode(located.gain_map.bytes(file), "gain map")?.oriented(orientation);
@@ -238,15 +263,7 @@ pub fn prepare(file: &[u8], options: &Options) -> Result<Prepared> {
         options.max_pixels,
     )?;
 
-    // The rendition: as much of the gain map's headroom as allowed, and never more than PQ can
-    // carry above the chosen SDR white.
-    let pq_ceiling = f64::from(10_000.0 / options.sdr_white_nits).log2();
-    let mut headroom = metadata.alternate_hdr_headroom.min(pq_ceiling);
-    if let Some(cap) = options.max_headroom {
-        headroom = headroom.min(f64::from(cap));
-    }
-    let headroom = headroom.max(metadata.base_hdr_headroom);
-    let weight = metadata.weight(headroom);
+    let (headroom, weight) = rendition(metadata, options);
 
     let rendered = render(
         &RenderInput {
@@ -458,6 +475,47 @@ mod tests {
         assert_eq!(bad(|o| o.quantizer = 0), ErrorKind::InvalidOption);
         assert_eq!(bad(|o| o.speed = 11), ErrorKind::InvalidOption);
         assert_eq!(bad(|o| o.duration_ms = 0), ErrorKind::InvalidOption);
+    }
+
+    #[test]
+    fn rendition_is_the_full_hdr_image_unless_capped() {
+        let metadata = |headroom: f64| GainMapMetadata {
+            gain_map_min: [0.0; 3],
+            gain_map_max: [headroom; 3],
+            gamma: [1.0; 3],
+            base_offset: [0.0; 3],
+            alternate_offset: [0.0; 3],
+            base_hdr_headroom: 0.0,
+            alternate_hdr_headroom: headroom,
+            use_base_colour_space: true,
+        };
+        let options = Options::default();
+        assert_eq!(rendition(&metadata(2.5), &options), (2.5, 1.0));
+
+        // A cap below the gain map's headroom applies the map partially.
+        let capped = Options {
+            max_headroom: Some(1.0),
+            ..Options::default()
+        };
+        assert_eq!(rendition(&metadata(2.5), &capped), (1.0, 0.4));
+        // A cap above it changes nothing.
+        let loose = Options {
+            max_headroom: Some(4.0),
+            ..Options::default()
+        };
+        assert_eq!(rendition(&metadata(2.5), &loose), (2.5, 1.0));
+
+        // 100x gain with SDR white at 203 would be 20 300 cd/m²: held to PQ's 10 000.
+        let (headroom, weight) = rendition(&metadata(100f64.log2()), &options);
+        assert!((headroom - (10_000.0f64 / 203.0).log2()).abs() < 1e-6);
+        assert!((weight - headroom / 100f64.log2()).abs() < 1e-9);
+        assert!((203.0 * headroom.exp2() - 10_000.0).abs() < 0.01);
+        // With SDR white at 100 it fits exactly.
+        let white_100 = Options {
+            sdr_white_nits: 100.0,
+            ..Options::default()
+        };
+        assert!((rendition(&metadata(100f64.log2()), &white_100).1 - 1.0).abs() < 1e-6);
     }
 
     #[test]

@@ -1,0 +1,10 @@
+{
+  "name": "wasm-firefox-hdr-dev",
+  "private": true,
+  "type": "module",
+  "description": "Development tooling only (fixtures and browser checks). The library itself is built by wasm-pack into pkg/.",
+  "devDependencies": {
+    "playwright": "1.55.1",
+    "sharp": "0.35.6"
+  }
+}
