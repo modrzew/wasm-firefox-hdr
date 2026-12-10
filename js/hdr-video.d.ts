@@ -12,9 +12,9 @@ export interface ConvertOptions {
 	maxLongEdge?: number;
 	/** Scale down to at most this many pixels. 0: no limit. Default 8912896 (AV1 level 5.x). */
 	maxPixels?: number;
-	/** AV1 quantizer index, 1 (best, largest) to 255. Default 60. */
+	/** AV1 quantizer index, 1 (best, largest) to 255. Default 50. */
 	quantizer?: number;
-	/** Encoder speed, 0 (slowest) to 10 (fastest). Default 10. */
+	/** Encoder speed, 0 (slowest) to 10 (fastest, and several times faster than 9). Default 10. */
 	speed?: number;
 	/** Flag the AV1 stream as a still picture, as AVIF encoders do. Default false. */
 	stillPicture?: boolean;

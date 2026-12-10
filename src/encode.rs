@@ -16,7 +16,8 @@ pub struct Planes {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EncodeOptions {
-    /// rav1e speed preset, 0 (slowest) to 10 (fastest).
+    /// 0 (slowest) to 10 (fastest). 10 is this library's own fast profile; 0 to 9 are rav1e's
+    /// presets unchanged. See [`apply_fast_profile`].
     pub speed: u8,
     /// AV1 quantizer index, 1 (best) to 255 (worst).
     pub quantizer: u8,
@@ -24,6 +25,29 @@ pub struct EncodeOptions {
     /// in the sequence header), as AVIF encoders do. Off by default: an ordinary one-frame
     /// video stream is what video decoders are built for.
     pub still_picture: bool,
+}
+
+/// What speed 10 means here: rav1e's fastest preset, with four further changes that were
+/// measured on a detailed 2560x1706 photo (single thread, no SIMD assembly, as in wasm):
+///
+/// | change                                   | encode time | size  | luma PSNR |
+/// |------------------------------------------|-------------|-------|-----------|
+/// | rav1e preset 10 as is                    | 3.0 s       | 328 K | 47.5 dB   |
+/// | + tune for PSNR, not "psychovisual"      | 2.1 s       | 299 K | 47.0 dB   |
+/// | + no CDEF filter                         | 1.35 s      | 299 K | 47.0 dB   |
+/// | + no fine directional intra prediction   | 1.1 s       | 301 K | 47.0 dB   |
+/// | + 16x16 blocks instead of 32x32          | 1.1 s       | 271 K | 47.5 dB   |
+///
+/// (all at quantizer 60). The psychovisual tuning makes rav1e measure distortion on
+/// reconstructed pixels, so every candidate costs an inverse transform; at the quality used
+/// here, where the result is within half a decibel either way, that is time badly spent. CDEF
+/// removes ringing that hardly exists at this quality.
+fn apply_fast_profile(config: &mut EncoderConfig) {
+    config.tune = Tune::Psnr;
+    config.speed_settings.cdef = false;
+    config.speed_settings.prediction.fine_directional_intra = false;
+    config.speed_settings.partition.partition_range =
+        PartitionRange::new(BlockSize::BLOCK_16X16, BlockSize::BLOCK_16X16);
 }
 
 /// The lowest AV1 level whose picture-size limits fit the frame (AV1 specification, annex A.3).
@@ -65,7 +89,11 @@ pub fn encode_av1(planes: &Planes, options: &EncodeOptions) -> Result<Vec<u8>> {
         ));
     }
 
-    let mut config = EncoderConfig::with_speed_preset(options.speed.min(10));
+    let speed = options.speed.min(10);
+    let mut config = EncoderConfig::with_speed_preset(speed);
+    if speed == 10 {
+        apply_fast_profile(&mut config);
+    }
     config.width = width;
     config.height = height;
     config.bit_depth = 10;

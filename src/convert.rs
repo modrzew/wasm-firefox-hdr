@@ -30,7 +30,7 @@ pub struct Options {
     pub max_pixels: u32,
     /// AV1 quantizer index, 1 (best, largest) to 255.
     pub quantizer: u8,
-    /// Encoder speed, 0 (slowest, smallest file) to 10 (fastest).
+    /// Encoder speed, 0 (slowest, smallest file) to 10 (fastest, and several times faster than 9).
     pub speed: u8,
     /// Mark the AV1 stream as a still picture, as AVIF encoders do.
     pub still_picture: bool,
@@ -48,7 +48,7 @@ impl Default for Options {
             base_transfer: BaseTransfer::Profile,
             max_long_edge: 3840,
             max_pixels: DEFAULT_MAX_PIXELS,
-            quantizer: 60,
+            quantizer: 50,
             speed: 10,
             still_picture: false,
             content_light_level: false,
