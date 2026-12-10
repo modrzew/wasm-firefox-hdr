@@ -2,7 +2,7 @@
 //! and MP4 writer together.
 
 use crate::color::Mat3;
-use crate::encode::{EncodeOptions, Planes, encode_av1};
+use crate::encode::{EncodeOptions, MAX_CQ_LEVEL, MAX_SPEED, Planes, encode_av1};
 use crate::error::{Result, err};
 use crate::gainmap::{self, GainMapMetadata};
 use crate::icc::{self, ColourSpace};
@@ -13,6 +13,9 @@ use crate::render::{BaseTransfer, RenderInput, RenderOptions, plan_size, render}
 
 /// The picture-size limit of AV1 levels 5.0 to 5.3 (4K-class decoders).
 pub const DEFAULT_MAX_PIXELS: u32 = 8_912_896;
+
+/// Chosen to match the quality of the earlier encoder's default (see the README).
+pub const DEFAULT_CQ_LEVEL: u8 = 10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
@@ -28,9 +31,9 @@ pub struct Options {
     pub max_long_edge: u32,
     /// Scale the picture down so that it has at most this many pixels. 0: no limit.
     pub max_pixels: u32,
-    /// AV1 quantizer index, 1 (best, largest) to 255.
-    pub quantizer: u8,
-    /// Encoder speed, 0 (slowest, smallest file) to 10 (fastest, and several times faster than 9).
+    /// libaom's constant-quality level, 0 (best, largest) to 63.
+    pub cq_level: u8,
+    /// libaom's speed (`cpu-used`), 0 (slowest, smallest file) to 9 (fastest).
     pub speed: u8,
     /// Mark the AV1 stream as a still picture, as AVIF encoders do.
     pub still_picture: bool,
@@ -48,8 +51,8 @@ impl Default for Options {
             base_transfer: BaseTransfer::Profile,
             max_long_edge: 3840,
             max_pixels: DEFAULT_MAX_PIXELS,
-            quantizer: 50,
-            speed: 10,
+            cq_level: DEFAULT_CQ_LEVEL,
+            speed: MAX_SPEED,
             still_picture: false,
             content_light_level: false,
             duration_ms: 1000,
@@ -74,13 +77,17 @@ impl Options {
                 "maxHeadroom must be zero or more stops, got {headroom}"
             ));
         }
-        if self.quantizer == 0 {
-            return Err(err!(InvalidOption, "quantizer must be between 1 and 255"));
-        }
-        if self.speed > 10 {
+        if self.cq_level > MAX_CQ_LEVEL {
             return Err(err!(
                 InvalidOption,
-                "speed must be between 0 and 10, got {}",
+                "cqLevel must be between 0 and {MAX_CQ_LEVEL}, got {}",
+                self.cq_level
+            ));
+        }
+        if self.speed > MAX_SPEED {
+            return Err(err!(
+                InvalidOption,
+                "speed must be between 0 and {MAX_SPEED}, got {}",
                 self.speed
             ));
         }
@@ -355,7 +362,7 @@ pub fn convert_jpeg(file: &[u8], options: &Options) -> Result<Output> {
         &prepared.planes,
         &EncodeOptions {
             speed: options.speed,
-            quantizer: options.quantizer,
+            cq_level: options.cq_level,
             still_picture: options.still_picture,
         },
     )?;
@@ -503,8 +510,8 @@ mod tests {
             bad(|o| o.max_headroom = Some(-1.0)),
             ErrorKind::InvalidOption
         );
-        assert_eq!(bad(|o| o.quantizer = 0), ErrorKind::InvalidOption);
-        assert_eq!(bad(|o| o.speed = 11), ErrorKind::InvalidOption);
+        assert_eq!(bad(|o| o.cq_level = 64), ErrorKind::InvalidOption);
+        assert_eq!(bad(|o| o.speed = 10), ErrorKind::InvalidOption);
         assert_eq!(bad(|o| o.duration_ms = 0), ErrorKind::InvalidOption);
     }
 

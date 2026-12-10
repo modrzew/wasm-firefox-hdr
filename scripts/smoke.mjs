@@ -7,6 +7,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import init, { convert, detect, version } from "../pkg/wasm_firefox_hdr.js";
 
 const wasm = await readFile(new URL("../pkg/wasm_firefox_hdr_bg.wasm", import.meta.url));
+// Everything the module imports is wasm-bindgen's glue. A C library function that libaom needs and
+// c/libc lacks would show up here as an import from elsewhere.
+const foreign = WebAssembly.Module.imports(new WebAssembly.Module(wasm)).filter((i) => i.module !== "./wasm_firefox_hdr_bg.js");
+assert.deepEqual(foreign, [], "the module imports something that is not wasm-bindgen glue");
 await init({ module_or_path: wasm });
 console.log(`wasm-firefox-hdr ${version()}, ${wasm.length} bytes of wasm`);
 

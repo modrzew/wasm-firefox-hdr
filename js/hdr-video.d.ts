@@ -13,9 +13,12 @@ export interface ConvertOptions {
 	maxLongEdge?: number;
 	/** Scale down to at most this many pixels. 0: no limit. Default 8912896 (AV1 level 5.x). */
 	maxPixels?: number;
-	/** AV1 quantizer index, 1 (best, largest) to 255. Default 50. */
-	quantizer?: number;
-	/** Encoder speed, 0 (slowest) to 10 (fastest, and several times faster than 9). Default 10. */
+	/**
+	 * Quality: libaom's constant-quality level, 0 (best, largest) to 63. The AV1 quantizer index is
+	 * about four times this. Default 10.
+	 */
+	cqLevel?: number;
+	/** Encoder speed: libaom's `cpu-used`, 0 (slowest, smallest file) to 9 (fastest). Default 9. */
 	speed?: number;
 	/** Flag the AV1 stream as a still picture, as AVIF encoders do. Default false. */
 	stillPicture?: boolean;

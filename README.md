@@ -2,7 +2,7 @@
 
 An HDR photo goes in, a one-frame HDR video comes out, entirely in the browser.
 
-Firefox does not render HDR images, but it does render HDR video. This library turns a JPEG with an HDR gain map into an MP4 holding a single 10-bit AV1 frame tagged BT.2020 PQ, which a page can show in a `<video>` element where it would have shown the photo. It is a Rust library compiled to WebAssembly: bytes in, bytes out, callable from a Web Worker, with no server and no cross-origin isolation needed.
+Firefox does not render HDR images, but it does render HDR video. This library turns a JPEG with an HDR gain map into an MP4 holding a single 10-bit AV1 frame tagged BT.2020 PQ, which a page can show in a `<video>` element where it would have shown the photo. It is a Rust library, with the AV1 encoder libaom compiled in, built to WebAssembly: bytes in, bytes out, callable from a Web Worker, with no server and no cross-origin isolation needed.
 
 - **Input:** a JPEG with a gain map: ISO 21496-1 metadata, or the Ultra HDR / Adobe form with `hdrgm` XMP. Lightroom, Camera Raw, Pixel phones and recent iPhone exports write these. Also an AVIF that is already HDR (PQ or HLG), which is re-wrapped without re-encoding.
 - **Output:** an MP4 with one AV1 frame: 10-bit 4:2:0, BT.2020 primaries, PQ transfer, BT.2020 non-constant-luminance matrix, limited range, even dimensions, upright pixels.
@@ -20,7 +20,8 @@ Two things have not been checked, because the machine this was built on has no H
 
 ```sh
 cargo install wasm-pack --version 0.15.1 --locked   # once
-wasm-pack build --target web                        # builds pkg/
+git submodule update --init                         # once: libaom's source
+wasm-pack build --target web                        # builds pkg/ (needs clang: see Development)
 node scripts/serve.mjs                              # http://<this machine>:8000/demo/
 ```
 
@@ -71,7 +72,7 @@ if (canShowHdrVideo()) {                         // (video-dynamic-range: high)
 }
 ```
 
-The worker starts, and the wasm module (340 KB with brotli, 433 KB with gzip) is fetched, on the first call. To load nothing at all until it is needed, import `hdr-video.js` itself dynamically. Conversions are queued one at a time in one worker; for several photos at once, create several converters.
+The worker starts, and the wasm module (760 KB with brotli, 940 KB with gzip) is fetched, on the first call. To load nothing at all until it is needed, import `hdr-video.js` itself dynamically. Conversions are queued one at a time in one worker; for several photos at once, create several converters.
 
 `converter.detect(bytes)` says what a file is from its first 64 KB or so, without converting: `"gain-map-jpeg"`, `"jpeg"`, `"hdr-avif"`, `"avif"` or `"unknown"`.
 
@@ -97,8 +98,8 @@ On the page, the video needs care that is outside this library: Firefox takes a 
 | `maxHeadroom` | none | Cap on the rendition's HDR headroom, in stops above SDR white. Without it the full HDR image is rendered. |
 | `maxLongEdge` | `3840` | Scale down so the longer side is at most this many pixels. `0`: no limit. |
 | `maxPixels` | `8912896` | Scale down to at most this many pixels (the limit of AV1 level 5.x). `0`: no limit. |
-| `quantizer` | `50` | AV1 quantizer index, 1 (best, largest file) to 255. |
-| `speed` | `10` | 0 (slowest) to 10 (fastest). 10 is several times faster than 9; see [Encoder](#encoder). |
+| `cqLevel` | `10` | Quality: libaom's constant-quality level, 0 (best, largest file) to 63. The AV1 quantizer index is about four times this. |
+| `speed` | `9` | libaom's `cpu-used`, 0 (slowest, smallest file) to 9 (fastest). |
 | `stillPicture` | `false` | Flag the AV1 stream as a still picture, as AVIF encoders do. |
 | `contentLightLevel` | `false` | Write a `clli` box with the measured peak and average light level. |
 | `durationMs` | `1000` | How long the frame lasts. |
@@ -133,7 +134,7 @@ Every error is an `Error` with a `code`:
 3. **Linearise the base image** with the tone curve from its ICC profile, and take its primaries from the profile too (sRGB, Display P3, BT.2020, Adobe RGB or anything else given as a matrix profile).
 4. **Apply the gain map** per ISO 21496-1: `hdr = (base + base_offset) × 2^(G × weight) − alternate_offset`, per channel, with `G` between the map's minimum and maximum according to the map value and gamma. The map is sampled bilinearly, in the log domain, with pixel centres aligned to the base image (as Chrome does; libultrahdr aligns top-left instead).
 5. **Convert to BT.2020**, scale so that SDR white lands on `sdrWhiteNits`, encode with PQ, convert to Y'CbCr, quantise to 10-bit limited range, and average chroma over 2×2 blocks.
-6. **Encode one AV1 key frame** with rav1e and **write the MP4**: `ftyp`, `moov` (one track, one sample), `mdat`, with `av1C` and an `nclx` `colr` box that repeats what the AV1 sequence header says.
+6. **Encode one AV1 key frame** with libaom (all-intra mode, constant quality) and **write the MP4**: `ftyp`, `moov` (one track, one sample), `mdat`, with `av1C` and an `nclx` `colr` box that repeats what the AV1 sequence header says.
 
 If the picture has to be scaled down, source pixels are area-averaged in linear light before the gain is applied. Otherwise an odd width or height loses its last column or row, since 4:2:0 needs even sizes.
 
@@ -158,39 +159,47 @@ Firefox 141 plays the frame either way: as an ordinary one-frame video stream (t
 
 ## Measurements
 
-Node 22 (V8), Intel i5-12400, one thread, a detailed photo with a half-size gain map; `node scripts/bench.mjs`.
+Node 22 (V8), Intel i5-12400, one thread; `node scripts/bench.mjs`. The first three rows are a detailed photo (wood grain, sawdust, small print) made into a gain-map JPEG with a half-size gain map; the last is `samples/gain-map.jpg`, a smooth render.
 
 | Frame | Total | Decode JPEGs | Gain map and colour | Encode | Peak wasm memory | MP4 |
 |---|---:|---:|---:|---:|---:|---:|
-| 2000×1332 (2.7 MP) | 1.28 s | 0.02 s | 0.19 s | 1.07 s | 72 MiB | 249 KB |
-| 2560×1706 (4.4 MP) | 2.09 s | 0.03 s | 0.29 s | 1.76 s | 111 MiB | 336 KB |
-| 3662×2432 (8.9 MP, scaled from 4288×2848) | 3.88 s | 0.09 s | 0.81 s | 2.98 s | 201 MiB | 407 KB |
+| 1806×1474 (2.7 MP) | 0.54 s | 0.04 s | 0.27 s | 0.23 s | 87 MiB | 185 KB |
+| 2312×1888 (4.4 MP) | 0.79 s | 0.04 s | 0.38 s | 0.37 s | 137 MiB | 250 KB |
+| 2724×2224 (6.1 MP) | 0.95 s | 0.04 s | 0.38 s | 0.53 s | 189 MiB | 346 KB |
+| 3840×2160 (8.3 MP, smooth) | 1.25 s | 0.05 s | 0.63 s | 0.55 s | 254 MiB | 151 KB |
 
-Chromium 156 on the same machine, in a worker, is a little faster: 1.75 s and 1.15 s for the first two rows. The wasm module is 1109 KB, 433 KB with gzip -9, 340 KB with brotli.
+Chromium 156 on the same machine, through the worker: 0.49 s and 0.69 s for the first two rows. The wasm module is 2391 KB, 938 KB with gzip -9, 760 KB with brotli; the release package is 955 KB.
 
 ### Encoder
 
-Three encoders were considered, single-threaded because threads in wasm need cross-origin isolation. (libavif, the fourth name that comes up, is a container library around one of these, and this library writes its own MP4.)
+The encoder is libaom 3.15.3, the Alliance for Open Media's reference AV1 encoder, in its all-intra mode at constant quality. Up to v0.1.2 it was rav1e, at a speed profile tuned for this library. On the same frames, the change makes encoding about four times faster and whole conversions 2.3 to 2.5 times faster. The costs: a module 2.3 times the size, and 26 to 47% more peak memory:
 
-| | 4.4 MP encode | Module, brotli | Notes |
-|---|---:|---:|---|
-| **rav1e 0.8.1**, as used here | 1.76 s | 340 KB (whole library) | Pure Rust, builds with the rest of the crate. |
-| rav1e at its own fastest preset | 3.8 s | same | Before the changes below. |
-| libaom 3.15.3, built for this | 0.31 s | about 720 KB more | C, needs Emscripten; about 15% smaller output at equal quality. See `experiments/libaom`. |
-| SVT-AV1 | not built | | Its encoding pipeline is built on threads; not attempted. |
+| | rav1e 0.8.1, speed 10 (v0.1.2) | libaom 3.15.3, `cpu-used` 9 |
+|---|---:|---:|
+| Encode, 2.7 / 4.4 / 6.1 / 8.3 MP (rows above) | 0.96 / 1.60 / 2.28 / 2.42 s | 0.23 / 0.37 / 0.53 / 0.55 s |
+| Peak wasm memory, same rows | 69 / 104 / 141 / 173 MiB | 87 / 137 / 189 / 254 MiB |
+| Module: raw, gzip -9, brotli | 1109, 433, 341 KB | 2391, 938, 760 KB |
+| Release package | 450 KB | 955 KB |
 
-rav1e has no SIMD code for wasm, and at its fastest preset most of the time went to things that buy nothing at this quality: its default "psychovisual" tuning measures distortion on reconstructed pixels, so every candidate costs an inverse transform (about 30% of the run), and its CDEF filter cost another quarter. Speed 10 in this library turns both off, along with fine directional prediction, and uses 16×16 blocks rather than 32×32. At the same quantizer that is 2.6 times faster and 17% smaller at the same PSNR (`src/encode.rs` has the table). Speeds 0 to 9 are rav1e's presets unchanged.
+At the default `cqLevel` of 10, files are the size rav1e's default made, at the same luma PSNR to within 0.4 dB: 249 KB against 249 KB on the 4.4 MP photo (49.4 against 49.8 dB), 89 against 86 KB and 150 against 147 KB on the smooth render at 2560 and 3840 pixels wide.
 
-libaom is about six times faster again. It was left as an experiment because it brings a second toolchain, a second module three times the size of this whole library, and C into the build, to save about 1.5 seconds on a 4.4-megapixel photo that the consumer converts once and caches. If first-view time matters more than that, `experiments/libaom` has a working build and the Rust side has the seam for it.
+How it is built: `build.rs` compiles libaom's C from the `third_party/aom` submodule with clang, into the same module as the Rust code. wasm32-unknown-unknown has no C library, so libaom is built against a minimal one in `c/libc`. It does this on every target, with its maths taken from Rust's `libm` crate, so the native build makes the same bytes as the wasm. The output is also byte-for-byte what libaom built with Emscripten makes. The configuration (`c/aom`, made by `scripts/aom-config.sh`) has:
 
-Firefox's own encoder cannot be used: its WebCodecs `VideoEncoder` takes 8-bit frames only.
+- the encoder only, at high bit depth, with no threads;
+- plain C: libaom has no wasm SIMD code, and LLVM auto-vectorises some of it;
+- no quantisation matrices. All-intra mode does not use them by default, so leaving them out saves 201 KB with identical output.
+
+The C is compiled with `-Os`. Encode time on the 4.4 MP photo against module size with brotli: `-Oz` 0.48 s and 725 KB, `-Os` 0.37 s and 760 KB, `-O2` 0.33 s and 886 KB. wasm-opt's level makes no difference to the compressed size.
+
+Also measured: VP9 with libvpx, said to encode in 50 ms. It does, natively, at 8-bit 1080p with AVX2. In wasm, on this frame, it is about as fast as libaom, its files are 30% larger at equal quality, and it needs 2.4 times the memory. See `experiments/libvpx`. SVT-AV1 was not tried: its encoding pipeline is built on threads, and threads in wasm need cross-origin isolation. Firefox's own encoder cannot be used: its WebCodecs `VideoEncoder` takes 8-bit frames only.
 
 ## How it was checked
 
-- **`cargo test`** (70 tests): the parsers, the colour maths against published matrices and PQ reference points, end-to-end conversions of two synthetic gain-map JPEGs whose patch values are compared with values worked out from the ISO formulas in the test itself, for every option, and some 1400 truncated or corrupted files, which must be refused or converted but never crash.
+- **`cargo test`** (72 tests): the parsers, the colour maths against published matrices and PQ reference points, end-to-end conversions of two synthetic gain-map JPEGs whose patch values are compared with values worked out from the ISO formulas in the test itself, for every option, and some 1400 truncated or corrupted files, which must be refused or converted but never crash.
 - **Against libultrahdr 2.0.2** (Google's reference): the frame before encoding, compared with libultrahdr's linear decode of the same file taken through the same PQ conversion. On an Adobe-made file (Display P3, ISO metadata, full-size colour gain map) luma differs by 0.4 of a 10-bit code value on average and chroma by 0.03. On a file with a quarter-size gain map the averages are 1.0 and 0.4; switching to libultrahdr's top-left gain-map alignment brings luma to 0.6, the rest being its different interpolation and JPEG chroma upsampling.
-- **`node scripts/browser-check.mjs`**: converts in headless Firefox and Chromium through the worker, checks the MP4 is byte-for-byte what the native build produces, that `<video>` reaches `loadeddata`, and, in Chromium, that WebCodecs decodes the frame as 10-bit BT.2020 PQ limited range and close to the frame before encoding (52 dB luma PSNR or better on the fixtures and samples at default settings; 48.7 dB on a detailed 4.4-megapixel photo).
+- **`node scripts/browser-check.mjs`**: converts in headless Firefox and Chromium through the worker, checks the MP4 is byte-for-byte what the native build produces, that `<video>` reaches `loadeddata`, and, in Chromium, that WebCodecs decodes the frame as 10-bit BT.2020 PQ limited range and close to the frame before encoding (52 dB luma PSNR or better on the fixtures and samples at default settings; 49.4 dB on a detailed 4.4-megapixel photo).
 - **The AVIF path** was run on HDR AVIFs made by libavif: the re-wrapped files play in Firefox 141 and decode to the identical frame.
+- **libaom as built here** makes byte-for-byte the frames that libaom built with Emscripten (its own C library and maths) makes from the same input.
 
 ## Limitations
 
@@ -198,11 +207,12 @@ Firefox's own encoder cannot be used: its WebCodecs `VideoEncoder` takes 8-bit f
 - ICC profiles must be matrix profiles with tone curves, which is what cameras and editors embed. Anything else falls back to sRGB with a warning in `info.warnings`.
 - Apple's older, proprietary gain-map format (as in iPhone HEIC photos) is not ISO 21496-1 and is not read.
 - An AVIF is passed through as it is, so one that is 12-bit, 4:4:4, full range, rotated by a property or tiled either gets a warning or is refused: fixing those would mean re-encoding.
-- A crash inside the wasm module (out of memory, say) is reported as `internal` and the worker is replaced; that path has not been provoked in a test.
+- A crash inside the wasm module is reported as `internal` and the worker is replaced; that path has not been provoked in a test. Running out of memory is such a crash, and so is any internal error in libaom, which stops the module rather than returning (`c/libc/include/setjmp.h`).
 
 ## Development
 
 ```sh
+git submodule update --init                         # once: libaom's source, in third_party/aom
 cargo test                                          # Rust tests, native
 cargo fmt --check && cargo clippy --all-targets
 wasm-pack build --target web                        # builds pkg/
@@ -213,17 +223,18 @@ node scripts/browser-check.mjs                      # headless Firefox and Chrom
 node scripts/make-fixtures.mjs                      # regenerates tests/fixtures (only to change them)
 node scripts/bench.mjs photo.jpg                    # times and memory in Node
 cargo run --release --example convert -- photo.jpg out.mp4   # native converter
+scripts/aom-config.sh                               # after moving third_party/aom to another libaom version
 ```
 
-The Rust toolchain (1.100.1, with the wasm target) is pinned in `rust-toolchain.toml`.
+The Rust toolchain (1.100.1, with the wasm target) is pinned in `rust-toolchain.toml`. Building also needs **clang** with the WebAssembly target and **llvm-ar**: `build.rs` compiles libaom with clang for every target, native ones included. Debian and Ubuntu's `clang` and `llvm` packages have both. Apple's clang has no WebAssembly target, so on a Mac use Homebrew's `llvm`. Set `CC` to choose a particular clang; `llvm-ar` is looked for next to it. `scripts/aom-config.sh` also needs cmake and perl.
 
 ## Licences of what is built in
 
 This repository has no licence file yet. What it links into the wasm module:
 
-- **rav1e** 0.8.1 and its companions **v_frame** and **av1-grain**: BSD 2-Clause, with the Alliance for Open Media Patent License 1.0.
+- **libaom** 3.15.3: BSD 2-Clause, with the Alliance for Open Media Patent License 1.0 (`LICENSE` and `PATENTS` in `third_party/aom`).
 - **zune-jpeg** 0.4.21 and **zune-core**: MIT, Apache-2.0 or Zlib, at your choice.
-- **wasm-bindgen** and **js-sys**: MIT or Apache-2.0.
-- The remaining 55 crates that rav1e pulls in (arrayvec, itertools, num-traits and so on): MIT, or MIT or Apache-2.0; one is Unlicense or MIT.
+- **libm**: MIT.
+- **wasm-bindgen** and **js-sys**, and the six small crates they use (cfg-if, futures-core, futures-task, futures-util, pin-project-lite, slab): MIT or Apache-2.0, except slab, which is MIT.
 
-Nothing is copyleft. The BSD and MIT licences ask for their notices to be kept with binary distributions. Development tools (Playwright, sharp) and the libaom experiment are not part of what ships. The fixtures in `tests/fixtures` are generated by `scripts/make-fixtures.mjs` and contain no third-party content.
+Nothing is copyleft. The BSD and MIT licences ask for their notices to be kept with binary distributions. Development tools (Playwright, sharp) and the experiments are not part of what ships. The fixtures in `tests/fixtures` are generated by `scripts/make-fixtures.mjs` and contain no third-party content.

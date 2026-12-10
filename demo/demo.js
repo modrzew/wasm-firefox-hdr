@@ -90,7 +90,7 @@ function readOptions() {
 		baseTransfer: $("baseTransfer").value,
 		maxHeadroom: number("maxHeadroom") ?? null,
 		maxLongEdge: number("maxLongEdge"),
-		quantizer: number("quantizer"),
+		cqLevel: number("cqLevel"),
 		speed: number("speed"),
 		stillPicture: $("stillPicture").checked,
 		contentLightLevel: $("contentLightLevel").checked,

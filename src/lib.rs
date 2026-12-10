@@ -15,6 +15,7 @@ pub mod error;
 pub mod gainmap;
 pub mod icc;
 pub mod jpeg;
+mod libc;
 pub mod mp4;
 pub mod obu;
 pub mod render;
@@ -120,8 +121,8 @@ fn read_options(value: &JsValue) -> error::Result<convert::Options> {
             }
             "maxLongEdge" => options.max_long_edge = whole(65_535.0)? as u32,
             "maxPixels" => options.max_pixels = whole(f64::from(u32::MAX))? as u32,
-            "quantizer" => options.quantizer = whole(255.0)? as u8,
-            "speed" => options.speed = whole(10.0)? as u8,
+            "cqLevel" => options.cq_level = whole(f64::from(encode::MAX_CQ_LEVEL))? as u8,
+            "speed" => options.speed = whole(f64::from(encode::MAX_SPEED))? as u8,
             "stillPicture" => options.still_picture = flag()?,
             "contentLightLevel" => options.content_light_level = flag()?,
             "durationMs" => options.duration_ms = whole(86_400_000.0)? as u32,

@@ -511,8 +511,8 @@ mod tests {
         encode_av1(
             &planes,
             &EncodeOptions {
-                speed: 10,
-                quantizer: 80,
+                speed: 9,
+                cq_level: 20,
                 still_picture: true,
             },
         )

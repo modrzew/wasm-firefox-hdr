@@ -69,6 +69,13 @@ jobs:
           fi
           git log -1 --format='Releasing %H %s'
 
+      # libaom's source (a submodule since the switch from rav1e) and clang to compile it with; for a commit from
+      # before the submodule, there is nothing to check out.
+      - name: Check out libaom and install clang
+        run: |
+          git submodule update --init --depth 1
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang llvm
+
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
 

@@ -6,7 +6,7 @@
 //! --duration applies to it).
 //!
 //! Options: --sdr-white NITS  --max-headroom STOPS  --gamma22  --max-long-edge PIXELS
-//!          --max-pixels N  --quantizer Q  --speed S  --still  --clli  --duration MS
+//!          --max-pixels N  --cq-level Q  --speed S  --still  --clli  --duration MS
 //!          --dump-yuv FILE   (also write the frame before encoding, as raw yuv420p10le)
 use wasm_firefox_hdr::convert::{Options, convert, prepare};
 use wasm_firefox_hdr::render::BaseTransfer;
@@ -30,7 +30,7 @@ fn main() {
             "--gamma22" => options.base_transfer = BaseTransfer::Gamma22,
             "--max-long-edge" => options.max_long_edge = value(&mut i).parse().unwrap(),
             "--max-pixels" => options.max_pixels = value(&mut i).parse().unwrap(),
-            "--quantizer" => options.quantizer = value(&mut i).parse().unwrap(),
+            "--cq-level" => options.cq_level = value(&mut i).parse().unwrap(),
             "--speed" => options.speed = value(&mut i).parse().unwrap(),
             "--still" => options.still_picture = true,
             "--clli" => options.content_light_level = true,
