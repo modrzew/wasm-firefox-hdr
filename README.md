@@ -28,7 +28,7 @@ Open the address it prints in Firefox on a machine with an HDR display, pick a g
 
 ## Use from a page
 
-Copy `js/` and `pkg/` (after building) to your site, keeping them side by side.
+Copy `js/` and `pkg/` (after building) to your site, keeping them side by side. Each [GitHub release](https://github.com/modrzew/wasm-firefox-hdr/releases) has both, built, in `wasm-firefox-hdr-vX.Y.Z.tar.gz`.
 
 ```js
 import { canShowHdrVideo, createConverter, suggestedOptions } from "./js/hdr-video.js";

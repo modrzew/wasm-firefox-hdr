@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Same version as in AGENTS.md. The checksum is that of the x86_64 Linux tarball on the release page.
+  WASM_PACK_VERSION: 0.15.1
+  WASM_PACK_SHA256: 410101009739b9d01c7d5affaaad6e9c9a24b4cba6791a4805db8e89b9bf7af2
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - run: cargo fmt --check
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: clippy (native)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # src/convert.rs has wasm32-only code that the native run does not see.
+      - name: clippy (wasm32)
+        run: cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked
+      - name: Install wasm-pack
+        run: |
+          name="wasm-pack-v$WASM_PACK_VERSION-x86_64-unknown-linux-musl"
+          curl -sSfL -o "$RUNNER_TEMP/wasm-pack.tar.gz" "https://github.com/rustwasm/wasm-pack/releases/download/v$WASM_PACK_VERSION/$name.tar.gz"
+          echo "$WASM_PACK_SHA256  $RUNNER_TEMP/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wasm-pack.tar.gz" -C "$RUNNER_TEMP"
+          install "$RUNNER_TEMP/$name/wasm-pack" "$HOME/.cargo/bin/"
+      - name: Build the wasm package
+        run: wasm-pack build --target web -- --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Smoke test the wasm package
+        run: node scripts/smoke.mjs

@@ -1,0 +1,158 @@
+name: Release
+
+# Bumps the version in Cargo.toml (and Cargo.lock) in a new commit on top of the chosen commit,
+# builds and smoke-tests the wasm package from it, then pushes the commit and a vX.Y.Z tag and
+# creates a GitHub release with the build attached. Nothing is pushed if the build fails.
+#
+# The release commit goes onto main only when the chosen commit is the head of main. For any
+# other commit it is reachable only through the tag. The next version is the higher of the
+# Cargo.toml version and the latest vX.Y.Z tag, bumped, so releasing an older commit does not
+# make a later release from main reuse a version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part of the version to bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      commit:
+        description: Commit to release (SHA or tag). Leave empty for the head of main.
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Same version as in AGENTS.md. The checksum is that of the x86_64 Linux tarball on the release page.
+  WASM_PACK_VERSION: 0.15.1
+  WASM_PACK_SHA256: 410101009739b9d01c7d5affaaad6e9c9a24b4cba6791a4805db8e89b9bf7af2
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0 # all history and tags
+
+      - name: Select the commit
+        id: commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ -n "$COMMIT" ]; then
+            if ! sha=$(git rev-parse --verify --quiet "$COMMIT^{commit}"); then
+              echo "::error::$COMMIT is not a commit in this repository"
+              exit 1
+            fi
+            git checkout --quiet --detach "$sha"
+          fi
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/main)" ]; then
+            echo "on-main=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on-main=false" >> "$GITHUB_OUTPUT"
+          fi
+          git log -1 --format='Releasing %H %s'
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - name: Bump the version, commit and tag
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          current=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if ! [[ $current =~ $semver ]]; then
+            echo "::error::Cargo.toml version $current is not of the form X.Y.Z"
+            exit 1
+          fi
+          latest_tag=$(git tag --list | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | sort -V | tail -n 1)
+          base=$(printf '%s\n' "$current" $latest_tag | sort -V | tail -n 1)
+          IFS=. read -r major minor patch <<< "$base"
+          case "$BUMP" in
+            major) version="$((major + 1)).0.0" ;;
+            minor) version="$major.$((minor + 1)).0" ;;
+            patch) version="$major.$minor.$((patch + 1))" ;;
+            *) echo "::error::unknown bump $BUMP"; exit 1 ;;
+          esac
+          tag="v$version"
+          echo "Cargo.toml: $current, latest tag: ${latest_tag:-none}, new: $version"
+          if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
+            echo "::error::tag $tag already exists"
+            exit 1
+          fi
+
+          # The first `version = ` line in Cargo.toml is the [package] one.
+          sed -i -E "0,/^version = \"[^\"]*\"/s//version = \"$version\"/" Cargo.toml
+          cargo update --workspace
+          test "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$version"
+          git diff --stat
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "Release $tag" Cargo.toml Cargo.lock
+          git tag -a "$tag" -m "$tag"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-pack
+        run: |
+          name="wasm-pack-v$WASM_PACK_VERSION-x86_64-unknown-linux-musl"
+          curl -sSfL -o "$RUNNER_TEMP/wasm-pack.tar.gz" "https://github.com/rustwasm/wasm-pack/releases/download/v$WASM_PACK_VERSION/$name.tar.gz"
+          echo "$WASM_PACK_SHA256  $RUNNER_TEMP/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wasm-pack.tar.gz" -C "$RUNNER_TEMP"
+          install "$RUNNER_TEMP/$name/wasm-pack" "$HOME/.cargo/bin/"
+
+      - name: Build the wasm package
+        run: wasm-pack build --target web -- --locked
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Smoke test the wasm package
+        run: node scripts/smoke.mjs
+
+      - name: Package the release files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          test "$(jq -r .version pkg/package.json)" = "$VERSION"
+          mkdir "$RUNNER_TEMP/assets"
+          # js/ and pkg/ side by side, as the README says to copy them. pkg/.gitignore ("*") is
+          # left out so the files are not ignored if someone commits them to their site.
+          tar -czf "$RUNNER_TEMP/assets/wasm-firefox-hdr-$TAG.tar.gz" --exclude=.gitignore \
+            --owner=0 --group=0 --transform "s,^,wasm-firefox-hdr-$TAG/," js pkg
+          cp pkg/wasm_firefox_hdr_bg.wasm "$RUNNER_TEMP/assets/"
+          tar -tzvf "$RUNNER_TEMP/assets/wasm-firefox-hdr-$TAG.tar.gz"
+
+      - name: Push the release commit and tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          ON_MAIN: ${{ steps.commit.outputs.on-main }}
+        run: |
+          if [ "$ON_MAIN" = true ]; then
+            # Fails, pushing nothing, if main has moved since the checkout.
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+          else
+            git push origin "refs/tags/$TAG"
+          fi
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes "$RUNNER_TEMP"/assets/*

@@ -47,6 +47,8 @@ js/hdr-video.d.ts      hand-written types for the JavaScript API
 demo/                  plain demo page: pick a file, convert, <video> beside <img>, timings
 scripts/               smoke.mjs, browser-check.mjs, bench.mjs, serve.mjs, make-fixtures.mjs, fetch-samples.sh
 experiments/libaom/    not part of the build: recipe and measurements for libaom as an alternative encoder
+.github/workflows/     ci.yml: fmt, clippy (native and wasm32), cargo test, wasm build + smoke test on every push to main;
+                       release.yml: run by hand: bump patch/minor/major, tag vX.Y.Z, GitHub release with the wasm and a js/+pkg/ archive
 pkg/, target/, node_modules/, samples/    generated or downloaded (gitignored)
 ```
 
@@ -59,5 +61,6 @@ pkg/, target/, node_modules/, samples/    generated or downloaded (gitignored)
 - A new or renamed option goes in `convert::Options`, `read_options` in `src/lib.rs`, `js/hdr-video.d.ts`, the README table and the demo page.
 - Nobody working here can see HDR. Do not describe how output looks on an HDR display; say what was measured and what needs the owner's eyes.
 - Sample photos are other people's: download them with `scripts/fetch-samples.sh` into `samples/`, never commit them. Tests use only the generated fixtures.
+- To upgrade wasm-pack, change its version in AGENTS.md, README.md and both workflows, along with the tarball checksum there.
 - To upgrade wasm-bindgen, change the exact `=` versions of `wasm-bindgen` and `js-sys` in `Cargo.toml` together; wasm-pack fetches the matching CLI itself.
 - Timing numbers from Playwright's Firefox are not representative (it has only the baseline wasm compiler); measure in Node, Chromium or a release Firefox.
