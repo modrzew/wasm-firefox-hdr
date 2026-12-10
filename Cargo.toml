@@ -6,9 +6,31 @@ rust-version = "1.100"
 publish = false
 
 [lib]
-# cdylib for the .wasm module, rlib so native `cargo test` and integration tests can link it.
+# cdylib for the .wasm module, rlib so native `cargo test`, examples and integration tests can link it.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Exact pin: the wasm-bindgen CLI that wasm-pack runs must match this version.
 wasm-bindgen = "=0.2.130"
+js-sys = "=0.3.107"
+# AV1 encoder (BSD-2-Clause). No threads, no assembly: plain Rust, so it builds for wasm32-unknown-unknown.
+rav1e = { version = "0.8.1", default-features = false }
+# JPEG decoder (MIT OR Apache-2.0 OR Zlib). Decodes to RGB with no colour management.
+zune-jpeg = { version = "0.4.21", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# `cargo test` encodes real frames: keep our code debuggable but build dependencies (the encoder and
+# JPEG decoder) optimised, otherwise a single test frame takes minutes.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "--enable-simd", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]

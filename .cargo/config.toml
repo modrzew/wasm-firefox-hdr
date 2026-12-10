@@ -1,0 +1,4 @@
+# wasm SIMD is supported by every browser this library targets (Firefox 89+, Chrome 91+, Safari 16.4+).
+# The encoder has no hand-written wasm SIMD, but LLVM auto-vectorises a fair amount of it.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]
