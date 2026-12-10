@@ -1,0 +1,14 @@
+[package]
+name = "wasm-firefox-hdr"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+# cdylib for the .wasm module, rlib so native `cargo test` and integration tests can link it.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Exact pin: the wasm-bindgen CLI that wasm-pack runs must match this version.
+wasm-bindgen = "=0.2.130"
