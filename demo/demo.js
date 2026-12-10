@@ -29,7 +29,7 @@ matchMedia("(video-dynamic-range: high)").addEventListener("change", showEnviron
 async function choose(name, bytes) {
 	photo = { name, bytes };
 	if (imageUrl) URL.revokeObjectURL(imageUrl);
-	imageUrl = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+	imageUrl = URL.createObjectURL(new Blob([bytes], { type: /\.avif$/i.test(name) ? "image/avif" : "image/jpeg" }));
 	$("image").src = imageUrl;
 	$("convert").disabled = false;
 	clearResult();
@@ -171,6 +171,7 @@ async function convert() {
 		const { timings, warnings, ...rest } = info;
 		const inWasm = timings.decodeMs + timings.renderMs + timings.encodeMs + timings.muxMs;
 		const megapixels = (info.width * info.height) / 1e6;
+		const megabytes = (bytes) => `${(bytes / 1e6).toFixed(2)} MB`;
 		const rows = [
 			["Total, as the page saw it", `${total.toFixed(0)} ms`],
 			["Read metadata and decode both JPEGs", `${timings.decodeMs.toFixed(0)} ms`],
@@ -179,8 +180,10 @@ async function convert() {
 			["Write MP4", `${timings.muxMs.toFixed(0)} ms`],
 			["Worker start, wasm load, copying", `${Math.max(0, total - inWasm).toFixed(0)} ms`],
 			["Frame", `${info.width}×${info.height} (${megapixels.toFixed(2)} MP), ${(total / megapixels / 1000).toFixed(2)} s per megapixel`],
-			["Sizes", `JPEG ${(photo.bytes.length / 1e6).toFixed(2)} MB → MP4 ${(mp4.length / 1e6).toFixed(2)} MB`],
-			["Rendition", `SDR white ${info.sdrWhiteNits} cd/m², headroom ${info.headroom} of ${info.gainMapHeadroom} stops (weight ${info.weight}), peak ${info.maxNits.toFixed(0)} cd/m², frame average ${info.meanNits.toFixed(0)} cd/m²`],
+			["Sizes", `original ${megabytes(photo.bytes.length)} → MP4 ${megabytes(mp4.length)}`],
+			info.input === "hdr-avif"
+				? ["Picture", `re-wrapped without re-encoding: ${info.bitDepth}-bit ${info.chroma} ${info.transfer.toUpperCase()}, ${info.fullRange ? "full" : "limited"} range`]
+				: ["Rendition", `SDR white ${info.sdrWhiteNits} cd/m², headroom ${info.headroom} of ${info.gainMapHeadroom} stops (weight ${info.weight}), peak ${info.maxNits.toFixed(0)} cd/m², frame average ${info.meanNits.toFixed(0)} cd/m²`],
 		];
 		$("result").innerHTML = rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join("");
 		$("info").textContent = `${JSON.stringify(rest)}${warnings.length ? `\nwarnings:\n  ${warnings.join("\n  ")}` : ""}`;

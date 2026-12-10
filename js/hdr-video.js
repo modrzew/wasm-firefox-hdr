@@ -1,4 +1,5 @@
-// wasm-firefox-hdr: turn an HDR photo (a JPEG with a gain map) into a one-frame HDR video.
+// wasm-firefox-hdr: turn an HDR photo (a JPEG with a gain map, or an HDR AVIF) into a one-frame
+// HDR video.
 //
 //   import { createConverter } from "./js/hdr-video.js";
 //   const converter = createConverter();
@@ -67,7 +68,8 @@ export function createConverter({ workerUrl = new URL("./worker.js", import.meta
 
 	return {
 		/**
-		 * Converts a gain-map JPEG to an MP4 holding one HDR frame.
+		 * Converts a gain-map JPEG to an MP4 holding one HDR frame. An AVIF that is already HDR
+		 * (PQ or HLG) is re-wrapped without re-encoding.
 		 * Rejects with an Error whose `code` says why, e.g. "not-gain-map" for an ordinary JPEG.
 		 * @returns {Promise<{ mp4: Uint8Array, info: object }>}
 		 */
@@ -77,7 +79,8 @@ export function createConverter({ workerUrl = new URL("./worker.js", import.meta
 		},
 
 		/**
-		 * Says what a file is without converting it: "gain-map-jpeg", "jpeg" or "unknown".
+		 * Says what a file is without converting it: "gain-map-jpeg", "jpeg", "hdr-avif", "avif"
+		 * or "unknown".
 		 * The first 64 KB or so of the file is normally enough.
 		 * @returns {Promise<string>}
 		 */

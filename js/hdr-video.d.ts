@@ -1,3 +1,4 @@
+/** Only `durationMs` applies to an HDR AVIF: it is not re-encoded. */
 export interface ConvertOptions {
 	/** Luminance SDR white is placed at, in cd/m². Default 203 (ITU-R BT.2408). */
 	sdrWhiteNits?: number;
@@ -24,7 +25,15 @@ export interface ConvertOptions {
 	durationMs?: number;
 }
 
-export interface ConversionInfo {
+export interface Timings {
+	decodeMs: number;
+	renderMs: number;
+	encodeMs: number;
+	muxMs: number;
+}
+
+/** The report for a gain-map JPEG. */
+export interface GainMapJpegInfo {
 	input: "gain-map-jpeg";
 	/** Size of the video frame. */
 	width: number;
@@ -48,17 +57,39 @@ export interface ConversionInfo {
 	maxNits: number;
 	meanNits: number;
 	warnings: string[];
-	timings: { decodeMs: number; renderMs: number; encodeMs: number; muxMs: number };
+	timings: Timings;
 }
+
+/** The report for an HDR AVIF, which is re-wrapped as it is. */
+export interface HdrAvifInfo {
+	input: "hdr-avif";
+	width: number;
+	height: number;
+	bitDepth: number;
+	transfer: "pq" | "hlg";
+	/** Code points from ITU-T H.273. */
+	colourPrimaries: number;
+	matrixCoefficients: number;
+	fullRange: boolean;
+	chroma: "4:2:0" | "4:2:2" | "4:4:4" | "4:0:0";
+	/** True if the AV1 stream carries still-picture flags. */
+	stillPicture: boolean;
+	/** Properties of the picture that Firefox's HDR video path is known to dislike. */
+	warnings: string[];
+	timings: Timings;
+}
+
+export type ConversionInfo = GainMapJpegInfo | HdrAvifInfo;
 
 export type ErrorCode =
 	| "unknown-format" | "not-gain-map" | "invalid-jpeg" | "invalid-metadata" | "unsupported"
-	| "too-large" | "invalid-option" | "encode-failed" | "internal" | "load-failed" | "terminated";
+	| "invalid-avif" | "not-hdr-avif" | "too-large" | "invalid-option" | "encode-failed"
+	| "internal" | "load-failed" | "terminated";
 
 export interface Converter {
 	/** Rejects with an Error that has a `code: ErrorCode` property. */
 	convert(input: ArrayBuffer | ArrayBufferView | Blob, options?: ConvertOptions): Promise<{ mp4: Uint8Array; info: ConversionInfo }>;
-	detect(input: ArrayBuffer | ArrayBufferView | Blob): Promise<"gain-map-jpeg" | "jpeg" | "unknown">;
+	detect(input: ArrayBuffer | ArrayBufferView | Blob): Promise<"gain-map-jpeg" | "jpeg" | "hdr-avif" | "avif" | "unknown">;
 	terminate(): void;
 }
 

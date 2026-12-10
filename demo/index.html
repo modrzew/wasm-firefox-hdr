@@ -42,7 +42,7 @@
 </head>
 <body>
 <h1>wasm-firefox-hdr demo</h1>
-<p>Pick a JPEG with an HDR gain map. It is converted in this browser, in a worker, to a one-frame HDR video, shown beside the original image.</p>
+<p>Pick a JPEG with an HDR gain map. It is converted in this browser, in a worker, to a one-frame HDR video, shown beside the original image. An AVIF that is already HDR (PQ, 10-bit) is re-wrapped without re-encoding; the conversion options do not apply to it.</p>
 
 <fieldset>
 	<legend>This browser</legend>
@@ -51,7 +51,7 @@
 
 <fieldset>
 	<legend>Photo</legend>
-	<input type="file" id="file" accept="image/jpeg,.jpg,.jpeg">
+	<input type="file" id="file" accept="image/jpeg,image/avif,.jpg,.jpeg,.avif">
 	<button id="fixture-xmp" type="button">Test patches (sRGB)</button>
 	<button id="fixture-iso" type="button">Test patches (Display P3, rotated)</button>
 	<span id="samples"></span>
@@ -89,7 +89,7 @@
 </fieldset>
 
 <div id="stage">
-	<figure class="slot shown" id="image-slot"><figcaption>Original JPEG in an &lt;img&gt;</figcaption><img id="image" alt=""></figure>
+	<figure class="slot shown" id="image-slot"><figcaption>Original file in an &lt;img&gt;</figcaption><img id="image" alt=""></figure>
 	<figure class="slot" id="video-slot"><figcaption>Converted, in a &lt;video&gt; <a id="download" hidden>download MP4</a></figcaption><div id="video-holder"></div></figure>
 </div>
 

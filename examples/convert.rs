@@ -2,10 +2,13 @@
 //!
 //!   cargo run --release --example convert -- photo.jpg out.mp4 [options]
 //!
+//! The input is a gain-map JPEG or an HDR AVIF (which is only re-wrapped; of the options only
+//! --duration applies to it).
+//!
 //! Options: --sdr-white NITS  --max-headroom STOPS  --gamma22  --max-long-edge PIXELS
 //!          --max-pixels N  --quantizer Q  --speed S  --still  --clli  --duration MS
 //!          --dump-yuv FILE   (also write the frame before encoding, as raw yuv420p10le)
-use wasm_firefox_hdr::convert::{Options, convert_jpeg, prepare};
+use wasm_firefox_hdr::convert::{Options, convert, prepare};
 use wasm_firefox_hdr::render::BaseTransfer;
 
 fn main() {
@@ -61,10 +64,10 @@ fn main() {
             }
         }
     }
-    match convert_jpeg(&file, &options) {
+    match convert(&file, &options) {
         Ok(result) => {
             std::fs::write(output, &result.mp4).unwrap();
-            println!("{}", result.info.to_json(Some(&result.timings)));
+            println!("{}", result.info_json);
             eprintln!("wrote {} ({} bytes)", output, result.mp4.len());
         }
         Err(error) => {

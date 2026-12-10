@@ -374,7 +374,38 @@ pub fn convert_jpeg(file: &[u8], options: &Options) -> Result<Output> {
     })
 }
 
-fn json_string(text: &str) -> String {
+/// An MP4 and the JSON report that goes with it.
+pub struct Converted {
+    pub mp4: Vec<u8>,
+    pub info_json: String,
+}
+
+/// Converts whatever kind of HDR photo this is: a gain-map JPEG is rendered and encoded, an
+/// HDR AVIF is re-wrapped as it is.
+pub fn convert(file: &[u8], options: &Options) -> Result<Converted> {
+    options.validate()?;
+    if jpeg::is_jpeg(file) {
+        let output = convert_jpeg(file, options)?;
+        Ok(Converted {
+            info_json: output.info.to_json(Some(&output.timings)),
+            mp4: output.mp4,
+        })
+    } else if crate::avif::is_avif(file) {
+        let start = now_ms();
+        let output = crate::avif::remux(file, options.duration_ms)?;
+        Ok(Converted {
+            info_json: output.info.to_json(now_ms() - start),
+            mp4: output.mp4,
+        })
+    } else {
+        Err(err!(
+            UnknownFormat,
+            "the input is neither a JPEG nor an AVIF"
+        ))
+    }
+}
+
+pub(crate) fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -390,7 +421,7 @@ fn json_string(text: &str) -> String {
     out
 }
 
-fn json_number(value: f64) -> String {
+pub(crate) fn json_number(value: f64) -> String {
     if value.is_finite() {
         format!("{}", (value * 1000.0).round() / 1000.0)
     } else {

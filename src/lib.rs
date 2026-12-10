@@ -7,6 +7,7 @@
 //! The processing lives in plain Rust modules so `cargo test` runs it natively; only this file
 //! touches wasm-bindgen.
 
+pub mod avif;
 pub mod color;
 pub mod convert;
 pub mod encode;
@@ -133,16 +134,17 @@ fn read_options(value: &JsValue) -> error::Result<convert::Options> {
 
 /// Converts an HDR photo to a one-frame HDR video.
 ///
-/// `input` is the whole file: a gain-map JPEG. `options` is an object (or `undefined`); see the
-/// README. Throws an `Error` whose `code` property says what went wrong, for example
+/// `input` is the whole file: a JPEG with a gain map, or an AVIF that is already HDR (PQ or
+/// HLG), which is re-wrapped without re-encoding. `options` is an object (or `undefined`); see
+/// the README. Throws an `Error` whose `code` property says what went wrong, for example
 /// `"not-gain-map"` for an ordinary JPEG.
 #[wasm_bindgen]
 pub fn convert(input: &[u8], options: JsValue) -> Result<Conversion, JsValue> {
     let run = || -> error::Result<Conversion> {
         let options = read_options(&options)?;
-        let output = convert::convert_jpeg(input, &options)?;
+        let output = convert::convert(input, &options)?;
         Ok(Conversion {
-            info: output.info.to_json(Some(&output.timings)),
+            info: output.info_json,
             mp4: output.mp4,
         })
     };
@@ -150,11 +152,13 @@ pub fn convert(input: &[u8], options: JsValue) -> Result<Conversion, JsValue> {
 }
 
 /// Says what kind of file this is without converting it: `"gain-map-jpeg"` (a JPEG that
-/// announces a gain map), `"jpeg"` (any other JPEG) or `"unknown"`.
+/// announces a gain map), `"jpeg"` (any other JPEG), `"hdr-avif"` (an AVIF tagged PQ or HLG),
+/// `"avif"` (any other AVIF, or one whose colour cannot be told from the bytes given) or
+/// `"unknown"`.
 ///
-/// Only the metadata at the start of the file is read, so the first 64 KB or so of a JPEG is
-/// normally enough. A `"gain-map-jpeg"` answer is a promise by the file, not a guarantee:
-/// `convert` still fails if the gain map itself is missing or unusable.
+/// Only the metadata at the start of the file is read, so the first 64 KB or so is normally
+/// enough. A `"gain-map-jpeg"` answer is a promise by the file, not a guarantee: `convert`
+/// still fails if the gain map itself is missing or unusable.
 #[wasm_bindgen]
 pub fn detect(input: &[u8]) -> String {
     if jpeg::is_jpeg(input) {
@@ -163,10 +167,16 @@ pub fn detect(input: &[u8]) -> String {
         } else {
             "jpeg"
         }
-        .into()
+    } else if avif::is_avif(input) {
+        if avif::is_hdr(input) == Some(true) {
+            "hdr-avif"
+        } else {
+            "avif"
+        }
     } else {
-        "unknown".into()
+        "unknown"
     }
+    .into()
 }
 
 /// The library version.
